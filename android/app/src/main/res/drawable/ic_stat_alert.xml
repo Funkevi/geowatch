@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: white globe outline (Android tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2A10,10 0,1 0,22 12,10 10,0 0,0 12,2ZM19.9,11H16a15.6,15.6 0,0 0,-1.4 -6.3A8,8 0,0 1,19.9 11ZM12,4.1c0.9,1.2 1.9,3.5 2,6.9H10C10.1,7.6 11.1,5.3 12,4.1ZM9.4,4.7A15.6,15.6 0,0 0,8 11H4.1A8,8 0,0 1,9.4 4.7ZM4.1,13H8a15.6,15.6 0,0 0,1.4 6.3A8,8 0,0 1,4.1 13ZM12,19.9c-0.9,-1.2 -1.9,-3.5 -2,-6.9h4C13.9,16.4 12.9,18.7 12,19.9ZM14.6,19.3A15.6,15.6 0,0 0,16 13h3.9A8,8 0,0 1,14.6 19.3Z" />
+</vector>

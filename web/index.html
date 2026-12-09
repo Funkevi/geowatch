@@ -1,0 +1,1076 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GeoWatch</title>
+<meta name="description" content="Live hazard alerts and satellite monitoring for deforestation and illegal mining.">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1f8a57">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="GeoWatch">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/icons/favicon.png">
+<script>
+// Appearance: "auto" follows the device, or forced "light" / "dark". The Android app keeps its own copy.
+function gwThemePref() {
+  try { if (window.GeoWatchAndroid) return GeoWatchAndroid.theme(); } catch (e) {}
+  return localStorage.getItem('gw_theme') || 'auto';
+}
+function gwApplyTheme() {
+  const pref = gwThemePref(), dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#161d1a' : '#1f8a57');
+  const b = document.getElementById('themeBtn'); if (b) { b.textContent = dark ? '☀️' : '🌙'; b.title = dark ? 'Switch to light mode' : 'Switch to dark mode'; }
+}
+gwApplyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', gwApplyTheme);
+</script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css">
+<style>
+:root {
+  --bg:#f4f6f5; --panel:#ffffff; --line:#e2e7e4; --text:#16201b; --muted:#5f6f67; --soft:#eef3f0;
+  --brand:#1f8a57; --brand-ink:#ffffff; --brand-soft:#e3f3ea;
+  --urgent:#c81e3a; --high:#e0661b; --medium:#c99a06; --low:#3c7fc4; --info:#169aa6;
+  --shadow:0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.06);
+}
+/* dark mode: html.dark is set by the Appearance setting (Auto follows the device) */
+html { color-scheme:light; }
+html.dark { color-scheme:dark; --bg:#0f1412; --panel:#161d1a; --line:#27312c; --text:#e6ede9; --muted:#97a69e; --soft:#1d2622;
+          --brand:#38b87a; --brand-ink:#05150c; --brand-soft:#173325; --shadow:0 4px 16px rgba(0,0,0,.4); }
+html.dark .leaflet-popup-content-wrapper, html.dark .leaflet-popup-tip { background:var(--panel); color:var(--text); }
+html.dark .leaflet-popup-content a { color:var(--brand); }
+html.dark .leaflet-bar a { background:var(--panel); color:var(--text); border-color:var(--line); }
+html.dark .leaflet-control-attribution { background:rgba(22,29,26,.8); color:var(--muted); }
+html.dark .leaflet-control-attribution a { color:var(--muted); }
+html.dark .leaflet-container a.leaflet-popup-close-button { color:var(--muted); }
+#themeBtn { background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:7px 10px; font-size:16px; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { height:100%; }
+body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--text); background:var(--bg);
+       display:grid; grid-template-columns:420px 1fr; overflow:hidden; }
+#panel { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+#panelHead { padding:16px 20px 12px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; }
+#panelHead .logo { width:34px; height:34px; border-radius:9px; flex:none; }
+#panelHead h1 { font-size:17px; margin:0; line-height:1.2; } #panelHead small { color:var(--muted); font-size:12.5px; }
+#panelBody { flex:1; overflow-y:auto; padding:18px 20px 28px; }
+#mapWrap { position:relative; min-height:0; } #map { position:absolute; inset:0; }
+
+h2 { font-size:20px; margin:0 0 4px; } h3 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:22px 0 10px; }
+p { margin:0 0 12px; } .muted { color:var(--muted); } .small { font-size:13px; }
+button, .btn { font:inherit; border:0; border-radius:10px; padding:10px 14px; cursor:pointer; font-weight:600; display:inline-flex;
+       align-items:center; justify-content:center; gap:8px; text-decoration:none; }
+.btn-primary { background:var(--brand); color:var(--brand-ink); } .btn-primary:hover { filter:brightness(1.07); }
+.btn-primary:disabled { opacity:.45; cursor:not-allowed; filter:none; }
+.btn-secondary { background:var(--soft); color:var(--text); border:1px solid var(--line); }
+.btn-secondary:hover { border-color:var(--brand); }
+.btn-link { background:none; color:var(--brand); padding:4px 0; font-weight:600; }
+.btn-danger { background:none; color:var(--urgent); padding:6px 0; font-weight:600; }
+.btn-block { width:100%; } .btn-lg { padding:13px 16px; font-size:16px; }
+.back { background:none; color:var(--muted); padding:0; margin-bottom:12px; font-weight:500; }
+.back:hover { color:var(--text); }
+
+.card { border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--panel); }
+.card + .card { margin-top:10px; }
+.choice { display:block; text-align:left; width:100%; border:1px solid var(--line); background:var(--panel); border-radius:12px;
+          padding:16px; cursor:pointer; color:var(--text); font-weight:400; }
+.choice:hover { border-color:var(--brand); box-shadow:var(--shadow); }
+.choice b { display:block; font-size:16px; margin-bottom:2px; } .choice + .choice { margin-top:10px; }
+.choice .ico { font-size:22px; float:left; margin-right:12px; line-height:1.2; }
+
+.area { cursor:pointer; transition:box-shadow .15s, border-color .15s; } .area:hover { border-color:var(--brand); box-shadow:var(--shadow); }
+.area-top { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.area-name { font-weight:700; font-size:15.5px; }
+.pill { font-size:12px; font-weight:700; border-radius:999px; padding:2px 9px; white-space:nowrap; }
+.pill.ok { background:var(--brand-soft); color:var(--brand); } .pill.run { background:#fff3cd; color:#8a6400; }
+.pill.fail { background:#fde2e6; color:var(--urgent); }
+html.dark .pill.run { background:#3a3112; color:#f1c94b; } html.dark .pill.fail { background:#3d1820; color:#ff8597; }
+.area-facts { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:8px; font-size:13.5px; color:var(--muted); }
+.area-facts b { color:var(--text); }
+
+label.field { display:block; font-weight:600; margin:16px 0 6px; }
+input[type=text], input[type=search], input[type=password] { width:100%; font:inherit; padding:11px 12px; border:1px solid var(--line); border-radius:10px;
+       background:var(--panel); color:var(--text); }
+input:focus { outline:2px solid var(--brand); outline-offset:0; border-color:transparent; }
+.seg { display:flex; background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:3px; gap:3px; }
+.seg button { flex:1; background:none; color:var(--muted); padding:8px 6px; border-radius:8px; font-weight:600; font-size:14px; }
+.seg button.on { background:var(--panel); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+.step { display:flex; gap:12px; margin-top:20px; } .step-n { flex:0 0 26px; height:26px; border-radius:50%; background:var(--brand); color:var(--brand-ink);
+        display:grid; place-items:center; font-weight:700; font-size:13px; margin-top:1px; } .step > div:not(.step-n) { flex:1; min-width:0; }
+.step-t { font-weight:700; margin-bottom:6px; }
+.results { margin-top:6px; } .results button { display:block; width:100%; text-align:left; background:none; color:var(--text);
+           padding:8px 10px; border-radius:8px; font-weight:400; font-size:14px; } .results button:hover { background:var(--soft); }
+.notice { border-radius:10px; padding:10px 12px; font-size:14px; margin-top:10px; }
+.notice.good { background:var(--brand-soft); } .notice.bad { background:#fde2e6; color:#8c1027; }
+html.dark .notice.bad { background:#3d1820; color:#ffb3bf; }
+details { margin-top:18px; border-top:1px solid var(--line); padding-top:12px; } summary { cursor:pointer; font-weight:600; color:var(--muted); }
+.file { display:block; margin-top:10px; font-size:13.5px; }
+
+.progress { height:8px; background:var(--soft); border-radius:99px; overflow:hidden; margin:10px 0 6px; }
+.progress > i { display:block; height:100%; background:var(--brand); border-radius:99px; transition:width .6s; }
+.progress.indef > i { width:30% !important; animation:slide 1.4s infinite ease-in-out; }
+@keyframes slide { 0% { transform:translateX(-100%);} 100% { transform:translateX(340%);} }
+
+.headline { font-size:15.5px; background:var(--soft); border-radius:12px; padding:12px 14px; margin:14px 0; }
+.tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.tile { border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.tile .v { font-size:21px; font-weight:750; line-height:1.2; } .tile .l { font-size:13px; color:var(--muted); }
+.tile .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:1px; }
+.tabs { display:flex; border-bottom:1px solid var(--line); margin:22px 0 12px; gap:4px; }
+.tabs button { background:none; color:var(--muted); border-radius:0; padding:10px 12px; border-bottom:2px solid transparent; font-weight:600; }
+.tabs button.on { color:var(--text); border-bottom-color:var(--brand); }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+.chips button { background:var(--soft); color:var(--text); border:1px solid var(--line); border-radius:99px; padding:5px 11px; font-size:13px; font-weight:600; }
+.chips button.on { background:var(--text); color:var(--panel); border-color:var(--text); }
+.alert { display:flex; gap:10px; padding:11px 4px; border-bottom:1px solid var(--line); cursor:pointer; }
+.alert:hover { background:var(--soft); } .alert.sel { background:var(--brand-soft); }
+.alert .sw { flex:0 0 12px; height:12px; border-radius:3px; margin-top:5px; }
+.alert .t { font-weight:650; } .alert .s { font-size:13px; color:var(--muted); }
+.alert .acts { display:flex; gap:12px; margin-top:4px; font-size:13px; } .alert .acts button, .alert .acts a { font-size:13px; padding:0; background:none; color:var(--brand); font-weight:600; text-decoration:none; }
+.sev { font-weight:700; } .sev-critical{color:var(--urgent)} .sev-high{color:var(--high)} .sev-medium{color:var(--medium)} .sev-low{color:var(--low)} .sev-info{color:var(--info)}
+.tag { display:inline-block; font-size:11.5px; font-weight:700; border-radius:6px; padding:0 6px; margin-left:4px; background:#fde2e6; color:var(--urgent); }
+.status-tag { font-size:12px; color:var(--muted); font-style:italic; }
+#report { font-size:14.5px; } #report h1 { font-size:19px; } #report h2 { font-size:16.5px; margin-top:20px; } #report h3 { text-transform:none; letter-spacing:0; color:var(--text); font-size:15px; }
+#report table { border-collapse:collapse; width:100%; font-size:12.5px; display:block; overflow-x:auto; }
+#report th, #report td { border:1px solid var(--line); padding:4px 6px; text-align:left; } #report th { background:var(--soft); }
+#report pre { background:var(--soft); padding:8px; border-radius:8px; overflow-x:auto; font-size:12px; }
+.row { display:flex; gap:10px; align-items:center; } .grow { flex:1; } .spacer { height:10px; }
+.more { display:flex; gap:16px; flex-wrap:wrap; margin-top:22px; padding-top:14px; border-top:1px solid var(--line); }
+
+/* map overlays */
+.mapbar { position:absolute; z-index:500; top:14px; left:50%; transform:translateX(-50%); background:var(--panel); border-radius:12px;
+          box-shadow:var(--shadow); padding:4px; display:flex; gap:3px; }
+.mapbar button { background:none; color:var(--muted); padding:8px 14px; border-radius:9px; font-size:14px; font-weight:600; }
+.mapbar button.on { background:var(--brand); color:var(--brand-ink); }
+.drawhint { position:absolute; z-index:500; top:14px; left:50%; transform:translateX(-50%); background:#16201b; color:#fff; border-radius:12px;
+            padding:10px 16px; box-shadow:var(--shadow); font-weight:600; display:flex; gap:12px; align-items:center; white-space:nowrap; }
+.drawhint button { background:rgba(255,255,255,.15); color:#fff; padding:5px 10px; font-size:13px; }
+.legend { position:absolute; z-index:500; bottom:22px; left:12px; background:var(--panel); border-radius:10px; box-shadow:var(--shadow);
+          padding:8px 12px; font-size:13px; } .legend div { display:flex; align-items:center; gap:7px; }
+.legend i { width:12px; height:12px; border-radius:3px; display:inline-block; }
+.toast { position:fixed; z-index:2000; bottom:20px; left:50%; transform:translateX(-50%); background:#16201b; color:#fff; padding:11px 16px;
+         border-radius:10px; box-shadow:var(--shadow); font-size:14px; max-width:min(560px, 92vw); }
+.toast.err { background:#9b1530; }
+/* nav, live status, bell */
+#panelHead .grow { flex:1; }
+.live { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
+.live i { width:8px; height:8px; border-radius:50%; background:#2fbf71; box-shadow:0 0 0 0 rgba(47,191,113,.6); animation:pulse 2s infinite; }
+.live.off i { background:#c9a227; animation:none; }
+@keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(47,191,113,.55);} 70% { box-shadow:0 0 0 8px rgba(47,191,113,0);} 100% { box-shadow:0 0 0 0 rgba(47,191,113,0);} }
+#bell { position:relative; background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:7px 10px; font-size:16px; }
+#bell b { position:absolute; top:-6px; right:-6px; background:var(--urgent); color:#fff; font-size:11px; border-radius:99px; padding:1px 6px; }
+#nav { display:flex; border-bottom:1px solid var(--line); padding:0 12px; }
+#nav button { flex:1; background:none; color:var(--muted); border-radius:0; padding:11px 6px; border-bottom:2px solid transparent; font-size:14.5px; }
+#nav button.on { color:var(--text); border-bottom-color:var(--brand); }
+
+/* live events */
+.ev { display:flex; gap:11px; padding:12px 6px; border-bottom:1px solid var(--line); cursor:pointer; }
+.ev:hover { background:var(--soft); } .ev.sel { background:var(--brand-soft); } .ev.unread .ev-t::before { content:'●'; color:var(--brand); margin-right:5px; font-size:11px; vertical-align:2px; }
+.ev-ico { flex:0 0 34px; height:34px; border-radius:10px; display:grid; place-items:center; font-size:18px; }
+.ev-t { font-weight:650; line-height:1.3; } .ev-s { font-size:12.5px; color:var(--muted); margin-top:2px; }
+.ev-d { font-size:13px; color:var(--muted); margin-top:3px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.lv { font-size:11.5px; font-weight:750; border-radius:99px; padding:1px 8px; margin-left:4px; white-space:nowrap; }
+.lv-red { background:#d7263d; color:#fff; } .lv-orange { background:#f08a24; color:#fff; } .lv-yellow { background:#f1cf4b; color:#3b3000; } .lv-green { background:#dbeee3; color:#1f5e3c; }
+html.dark .lv-green { background:#1f3a2b; color:#9fdcb8; }
+.ico-red { background:rgba(215,38,61,.14); } .ico-orange { background:rgba(240,138,36,.16); } .ico-yellow { background:rgba(241,207,75,.22); } .ico-green { background:var(--soft); }
+.mk { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-size:15px; border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+.mk.red { background:#d7263d; } .mk.orange { background:#f08a24; } .mk.yellow { background:#f1cf4b; } .mk.green { background:#4caf7a; width:22px; height:22px; font-size:12px; }
+.statrow { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin:12px 0; }
+.statrow .tile .v { font-size:19px; }
+.cond { display:flex; gap:10px; padding:10px 0; border-top:1px solid var(--line); } .cond:first-of-type { border-top:0; }
+.cond .ci { font-size:20px; width:28px; text-align:center; } .cond b { display:block; }
+.bar { height:6px; background:var(--soft); border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; border-radius:99px; }
+select { width:100%; font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
+.switch { display:flex; align-items:center; gap:10px; margin-top:12px; cursor:pointer; font-weight:600; }
+.switch input { width:18px; height:18px; accent-color:var(--brand); }
+.leaflet-container { font:inherit; }
+.leaflet-draw-toolbar { display:none; }
+
+#installBtn { padding:7px 12px; font-size:13.5px; }
+#mapSize { display:none; }
+#login { position:fixed; inset:0; z-index:5000; background:var(--bg); display:grid; place-items:center; padding:24px; }
+.login-card { width:100%; max-width:340px; background:var(--panel); border:1px solid var(--line); border-radius:16px;
+              padding:28px 24px; box-shadow:var(--shadow); text-align:center; }
+.login-card img { border-radius:14px; margin-bottom:8px; } .login-card input { text-align:center; }
+input, select, textarea { font-size:16px; } /* stops iPhone zooming into fields */
+
+/* ---- phone layout: map on top, content below, tab bar at the bottom like a native app ---- */
+@media (max-width: 760px) {
+  html, body { height:100dvh; }
+  body { grid-template-columns:1fr; grid-template-rows:40dvh 1fr; transition:grid-template-rows .25s; }
+  body.bigmap { grid-template-rows:72dvh 1fr; }
+  #mapWrap { grid-row:1; } #panel { grid-row:2; border-right:0; border-top:1px solid var(--line); }
+  #panelHead { padding:10px 14px 8px calc(14px + env(safe-area-inset-left)); }
+  #panelBody { padding:14px 14px calc(84px + env(safe-area-inset-bottom)); -webkit-overflow-scrolling:touch; }
+  #nav { position:fixed; left:0; right:0; bottom:0; z-index:1500; background:var(--panel); border-top:1px solid var(--line);
+         border-bottom:0; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+         box-shadow:0 -2px 12px rgba(0,0,0,.06); }
+  #nav button { display:flex; flex-direction:column; gap:2px; font-size:12px; padding:9px 4px 8px; border-bottom:0; border-top:2px solid transparent; }
+  #nav button.on { border-top-color:var(--brand); color:var(--brand); }
+  #mapSize { display:block; position:absolute; z-index:1000; right:10px; bottom:26px; background:var(--panel); color:var(--text);
+             border:1px solid var(--line); border-radius:10px; padding:7px 10px; font-size:13px; box-shadow:var(--shadow); }
+  .mapbar button { padding:7px 10px; } .drawhint { white-space:normal; width:90%; }
+  .toast { bottom:calc(76px + env(safe-area-inset-bottom)) !important; max-width:92vw; }
+  .leaflet-control-zoom { display:none; } /* pinch to zoom on phones */
+  button, .btn { min-height:40px; }
+}
+@media (display-mode: standalone) { #installBtn { display:none; } }
+</style>
+</head>
+<body>
+<div id="panel">
+  <div id="panelHead">
+    <img class="logo" src="/icons/icon-192.png" alt="">
+    <div class="grow"><h1>GeoWatch</h1><span class="live off" id="live" title="Live data status"><i></i><span>Connecting to live feeds…</span></span></div>
+    <button id="installBtn" class="btn btn-primary" hidden title="Install GeoWatch as an app">📲 Install</button>
+    <button id="themeBtn" title="Switch light / dark mode">🌙</button>
+    <button id="bell" title="Alerts for you">🔔<b id="bellN" hidden>0</b></button>
+  </div>
+  <div id="nav">
+    <button data-v="live" class="on"><span>⚡</span> Live alerts</button><button data-v="home"><span>📍</span> My areas</button><button data-v="settings"><span>⚙️</span> Settings</button>
+  </div>
+  <div id="panelBody"></div>
+</div>
+<div id="mapWrap"><div id="map"></div><div id="mapUi"></div><button id="mapSize" type="button">⤢ Bigger map</button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script>
+// ------------------------------------------------------------------ helpers
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = (p, o) => fetch(p, o).then(async r => {
+  if (r.status === 401 && p !== '/api/login') { showLogin(); throw new Error('Access code required.'); }
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || r.statusText); }
+  const ct = r.headers.get('content-type') || ''; return ct.includes('json') ? r.json() : r.text(); });
+const post = (p, body) => api(p, {method:'POST', headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined});
+const ha = v => (v ?? 0) >= 100 ? Math.round(v).toLocaleString() : (+(v ?? 0)).toFixed(1).replace(/\.0$/, '');
+const fmtDate = s => s ? new Date(s).toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : '';
+const fmtWhen = s => { if (!s) return ''; const m = (Date.now() - Date.parse(s)) / 60000;
+  return m < 1 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m/60)} h ago` : fmtDate(s); };
+const period = p => p ? `${fmtDate(p[0])} – ${fmtDate(p[1])}` : '';
+const km2 = b => { const lat = (b.getNorth() + b.getSouth()) / 2 * Math.PI / 180;
+  return Math.abs((b.getEast() - b.getWest()) * 111.32 * Math.cos(lat) * (b.getNorth() - b.getSouth()) * 110.54); };
+function toast(msg, err) { const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), err ? 7000 : 3500); }
+
+const TYPES = {
+  mining:          {label:'Mining activity',  short:'Mining',        color:'#dc28dc', help:'New pits, bare excavated ground or muddy ponds'},
+  deforestation:   {label:'Forest cleared',   short:'Cleared',       color:'#e62828', help:'Forest that has been fully removed'},
+  degradation:     {label:'Forest thinned',   short:'Thinned',       color:'#ff961e', help:'Forest partly cut or damaged, not fully cleared'},
+  burn_scar:       {label:'Burned area',      short:'Burned',        color:'#e6c800', help:'Vegetation lost to fire'},
+  flooding:        {label:'Flooding',         short:'Flooding',      color:'#2870ff', help:'Land under water that was dry in the same season last year'},
+  geology_anomaly: {label:'Mineral signature',short:'Minerals',      color:'#18b8c4', help:'Exposed ground rich in iron oxides or clays'},
+};
+// live event kinds (global feeds, forecasts, satellite summaries)
+const KINDS = {
+  cyclone:{i:'🌀', l:'Cyclone / hurricane'}, storm:{i:'⛈️', l:'Severe storm'}, flood:{i:'🌊', l:'Flood'},
+  river_flood:{i:'🌊', l:'River overflow'}, flooding:{i:'🌊', l:'Flooding (satellite)'}, heavy_rain:{i:'🌧️', l:'Extreme rain'},
+  windstorm:{i:'💨', l:'Damaging wind'}, earthquake:{i:'📳', l:'Earthquake'}, volcano:{i:'🌋', l:'Volcano'},
+  wildfire:{i:'🔥', l:'Wildfire'}, drought:{i:'☀️', l:'Drought'}, landslide:{i:'⛰️', l:'Landslide'},
+  mining:{i:'⛏️', l:'Mining'}, deforestation:{i:'🪓', l:'Deforestation'}, degradation:{i:'🌳', l:'Forest thinning'},
+  burn_scar:{i:'🔥', l:'Burned land'} };
+const LV = {red:'Severe', orange:'Warning', yellow:'Watch', green:'Minor'};
+const LV_ORDER = ['green', 'yellow', 'orange', 'red'];
+const FILTERS = [
+  ['all', 'All'], ['mine', 'My areas'], ['cyclone', '🌀 Cyclones', ['cyclone', 'storm', 'windstorm']],
+  ['flood', '🌊 Floods', ['flood', 'river_flood', 'flooding', 'heavy_rain']], ['earthquake', '📳 Quakes', ['earthquake']],
+  ['wildfire', '🔥 Fires', ['wildfire', 'burn_scar']], ['volcano', '🌋 Volcanoes', ['volcano']],
+  ['land', '⛏️ Mining & forest', ['mining', 'deforestation', 'degradation']], ['drought', '☀️ Drought', ['drought']] ];
+const SEV = {critical:'Urgent', high:'High priority', medium:'Medium', low:'Low', info:'For information'};
+const certainty = c => c >= 0.75 ? 'high certainty' : c >= 0.45 ? 'medium certainty' : 'low certainty';
+let MAX_KM2 = 2500;
+api('/api/config').then(c => MAX_KM2 = c.max_area_km2).catch(() => {});
+
+// ------------------------------------------------------------------ map
+const map = L.map('map', {zoomControl:false, zoomSnap:0.25}).setView([-6, -62], 4);
+L.control.zoom({position:'bottomright'}).addTo(map);
+// keep Leaflet in sync when the layout (window, panel, phone rotation) changes the map's size
+new ResizeObserver(() => map.invalidateSize({pan:false})).observe($('#mapWrap'));
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:18, attribution:'Imagery &copy; Esri'}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:18, opacity:.8}).addTo(map);
+const areasLayer = L.featureGroup().addTo(map), alertLayer = L.featureGroup().addTo(map), drawLayer = L.featureGroup().addTo(map);
+let overlays = {}, alertShapes = {}, drawer = null;
+
+const eventLayer = L.featureGroup().addTo(map);
+let eventMarkers = {};
+
+// ------------------------------------------------------------------ state
+const S = { view:'live', aois:[], runs:[], areaId:null, runId:null, alerts:[], filter:'all', tab:'alerts', imgMode:'changes',
+            draft:{bounds:null, name:'', every:7}, showAll:false, selAlert:null,
+            events:[], evFilter:'all', evLevel:'serious', evShow:60, selEv:null, status:{} };
+
+async function load() {
+  try { [S.aois, S.runs] = await Promise.all([api('/api/aois'), api('/api/runs')]); }
+  catch { return; }
+  const key = JSON.stringify([S.aois.map(a => [a.id, a.name, a.running, a.queued, a.last_run_at, a.conditions?.forecast_checked_at]),
+    S.runs.map(r => [r.id, r.status, r.progress]), Math.floor(Date.now() / 60000)]);
+  const changed = key !== S.lastKey; S.lastKey = key;
+  if (S.view === 'home' && changed) renderHome();
+  if (S.view === 'area') updateArea();
+  if (changed) drawAreaBoxes();
+}
+const latestRun = id => S.runs.find(r => r.aoi_id === id);
+const latestDone = id => S.runs.find(r => r.aoi_id === id && r.status === 'done');
+const isRunning = a => a.running || latestRun(a.id)?.status === 'running';
+
+// ------------------------------------------------------------------ navigation
+const navOn = v => [...$('#nav').children].forEach(b => b.classList.toggle('on', b.dataset.v === v));
+function go(view) {
+  stopDrawing(); drawLayer.clearLayers();
+  if (view === 'live') renderLive(); else if (view === 'settings') renderSettings(); else renderHome();
+  drawAreaBoxes();
+}
+$('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go(b.dataset.v); };
+$('#bell').onclick = () => { S.evFilter = 'mine'; S.evLevel = 'all'; go('live'); };
+
+// ------------------------------------------------------------------ LIVE ALERTS
+async function loadEvents() {
+  try {
+    const [ev, st] = await Promise.all([api('/api/events?hours=72&limit=1500'), api('/api/status')]);
+    S.events = ev; S.status = st;
+  } catch { setLive(false, 'Server not reachable'); return; }
+  const feeds = Object.entries(S.status.feeds || {}), ok = feeds.filter(([, f]) => f.ok);
+  if (!feeds.length) setLive(false, 'Starting live feeds…');
+  else {
+    const at = ok.map(([, f]) => f.at).sort().pop();
+    setLive(ok.length > 0, ok.length === feeds.length ? `Live · updated ${fmtWhen(at)}` : `Live · ${feeds.length - ok.length} feed(s) down`);
+  }
+  if (S.view === 'live') renderLive(true);
+  if (S.view === 'area') updateArea();
+  checkUnread();
+}
+function setLive(ok, text) { $('#live').classList.toggle('off', !ok); $('#live span').textContent = text; }
+
+const evMatches = e => {
+  const f = FILTERS.find(x => x[0] === S.evFilter);
+  if (S.evFilter === 'mine' && !e.aoi_id) return false;
+  if (f?.[2] && !f[2].includes(e.kind)) return false;
+  if (S.evLevel === 'serious' && LV_ORDER.indexOf(e.level) < 2 && !e.aoi_id) return false;
+  return true;
+};
+
+function renderLive(refresh) { navOn('live');
+  const first = S.view !== 'live';
+  S.view = 'live'; S.areaId = null;
+  if (first) { clearResults(); setMapUi(''); }
+  const list = S.events.filter(evMatches);
+  const mine = S.events.filter(e => e.aoi_id), severe = S.events.filter(e => !e.aoi_id && e.level === 'red');
+  const scrollTop = $('#panelBody').scrollTop;
+  $('#panelBody').innerHTML = `
+    <h2>Live alerts</h2>
+    <p class="muted small">Cyclones, floods, earthquakes, fires and volcanoes worldwide, updated every 5 minutes,
+      plus everything detected in your watched areas.</p>
+    <div class="statrow">
+      <div class="tile"><div class="v">${mine.length}</div><div class="l">For my areas</div></div>
+      <div class="tile"><div class="v">${severe.length}</div><div class="l">Severe worldwide</div></div>
+      <div class="tile"><div class="v">${S.events.filter(e => !e.aoi_id).length}</div><div class="l">Active events</div></div>
+    </div>
+    ${!S.aois.length ? `<div class="notice good small">Tip: <a href="#" id="tipAdd">add an area</a> to get flood, weather,
+      deforestation and illegal-mining alerts for a place you care about.</div><div class="spacer"></div>` : ''}
+    <div class="chips" id="evChips">${FILTERS.map(([k, l]) => `<button data-f="${k}" class="${S.evFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="seg" id="evLevel" style="margin-bottom:6px">
+      <button data-l="serious" class="${S.evLevel === 'serious' ? 'on' : ''}">Warnings &amp; severe</button>
+      <button data-l="all" class="${S.evLevel === 'all' ? 'on' : ''}">Everything</button></div>
+    <div id="evList"></div>
+    ${list.length > S.evShow ? `<button class="btn btn-secondary btn-block" id="evMore" style="margin-top:10px">Show more (${list.length - S.evShow})</button>` : ''}
+    <div class="muted small" style="margin-top:14px">Sources: GDACS (UN/EU), USGS, NASA EONET, NOAA National Hurricane Center,
+      Open-Meteo/GloFAS river and weather forecasts, Sentinel-2 satellite.</div>`;
+  const tip = $('#tipAdd'); if (tip) tip.onclick = e => { e.preventDefault(); startAdd(); };
+  $('#evChips').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.evFilter = b.dataset.f; S.evShow = 60; renderLive(); };
+  $('#evLevel').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.evLevel = b.dataset.l; S.evShow = 60; renderLive(); };
+  const more = $('#evMore'); if (more) more.onclick = () => { S.evShow += 100; renderLive(); };
+  const box = $('#evList');
+  if (!list.length) box.innerHTML = `<p class="muted" style="margin-top:14px">${S.events.length ? 'Nothing matches this filter right now.' : 'Loading live data…'}</p>`;
+  for (const e of list.slice(0, S.evShow)) {
+    const k = KINDS[e.kind] || {i:'⚠️', l:e.kind};
+    const el = document.createElement('div');
+    el.className = 'ev' + (S.selEv === e.id ? ' sel' : '') + (!e.read && e.aoi_id ? ' unread' : ''); el.id = 'ev' + e.id;
+    el.innerHTML = `<div class="ev-ico ico-${e.level}">${k.i}</div><div class="grow">
+      <div class="ev-t">${esc(e.title)} <span class="lv lv-${e.level}">${LV[e.level] || e.level}</span></div>
+      <div class="ev-s">${esc(k.l)} · ${esc(fmtWhen(e.updated || e.first_seen))} · ${esc(e.source)}${e.aoi_name ? ` · 📍 ${esc(e.aoi_name)}` : ''}</div>
+      ${e.details ? `<div class="ev-d">${esc(e.details)}</div>` : ''}</div>`;
+    el.onclick = () => selectEvent(e.id, true);
+    box.appendChild(el);
+  }
+  if (refresh) $('#panelBody').scrollTop = scrollTop;
+  drawEventMarkers(list);
+}
+
+function drawEventMarkers(list) {
+  eventLayer.clearLayers(); eventMarkers = {};
+  if (S.view !== 'live') return;
+  for (const e of [...list].reverse()) {   // most important drawn last = on top
+    if (e.lat == null) continue;
+    const k = KINDS[e.kind] || {i:'⚠️'};
+    const m = L.marker([e.lat, e.lon], {icon: L.divIcon({className:'', html:`<div class="mk ${e.level}">${k.i}</div>`,
+      iconSize: e.level === 'green' ? [22, 22] : [28, 28]}), zIndexOffset: LV_ORDER.indexOf(e.level) * 100})
+      .bindPopup(`<b>${esc(e.title)}</b><br><span class="lv lv-${e.level}">${LV[e.level]}</span> ${esc(fmtWhen(e.updated || e.first_seen))}
+        <div style="margin-top:6px;max-width:260px">${esc(e.details || '')}</div>
+        ${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">Full details ↗</a>` : ''}`);
+    m.on('click', () => selectEvent(e.id, false));
+    m.addTo(eventLayer); eventMarkers[e.id] = m;
+    if (e.track?.length > 1) L.polyline(e.track, {color:'#ffffff', weight:2, dashArray:'4 4', opacity:.8}).addTo(eventLayer);
+  }
+}
+function selectEvent(id, fly) {
+  S.selEv = id; document.querySelectorAll('.ev.sel').forEach(x => x.classList.remove('sel'));
+  const el = document.getElementById('ev' + id); if (el) { el.classList.add('sel'); if (!fly) el.scrollIntoView({block:'nearest'}); }
+  const e = S.events.find(x => x.id === id), m = eventMarkers[id];
+  if (e && !e.read && e.aoi_id) { e.read = 1; post('/api/events/read', [id]).then(checkUnread).catch(() => {}); el?.classList.remove('unread'); }
+  if (m && fly) { map.flyTo(m.getLatLng(), Math.max(map.getZoom(), 6), {duration:.8}); setTimeout(() => m.openPopup(), 850); }
+}
+
+// ------------------------------------------------------------------ notifications (bell + desktop)
+let lastNotified = +(localStorage.getItem('gw_lastNotified') || 0);
+async function checkUnread() {
+  let u; try { u = await api('/api/events/unread'); } catch { return; }
+  $('#bellN').hidden = !u.count; $('#bellN').textContent = u.count > 99 ? '99+' : u.count;
+  const fresh = u.items.filter(e => e.id > lastNotified);
+  if (fresh.length && lastNotified) {
+    const top = fresh[0];
+    toast(`${(KINDS[top.kind] || {i:'⚠️'}).i} ${top.title}${fresh.length > 1 ? ` (+${fresh.length - 1} more)` : ''}`);
+    if (localStorage.getItem('gw_desktop') === '1' && localStorage.getItem('gw_push') !== '1' && 'Notification' in window && Notification.permission === 'granted') {
+      for (const e of fresh.slice(0, 3)) new Notification(`${LV[e.level]}: ${e.title}`, {body: e.details || '', tag: 'gw' + e.id});
+    }
+  }
+  if (u.latest_id > lastNotified) { lastNotified = u.latest_id; localStorage.setItem('gw_lastNotified', lastNotified); }
+}
+
+// ------------------------------------------------------------------ SETTINGS
+async function renderSettings() { navOn('settings');
+  S.view = 'settings'; S.areaId = null; clearResults(); setMapUi(''); eventLayer.clearLayers();
+  $('#panelBody').innerHTML = '<p class="muted">Loading…</p>';
+  let s; try { s = await api('/api/settings'); } catch (e) { $('#panelBody').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+  $('#panelBody').innerHTML = `
+    <h2>Alert settings</h2>
+    <p class="muted small">GeoWatch runs on its own: live hazard feeds every 5 minutes, river and weather forecasts every
+      3 hours, and a fresh satellite analysis of each area as soon as a new clear image is published.</p>
+
+    <h3>What should notify me</h3>
+    <label class="field">Events in or near my areas</label>
+    <select id="areaLv">${opt('yellow', s.area_min_level, 'Watches, warnings and severe (recommended)')}${opt('orange', s.area_min_level, 'Warnings and severe only')}
+      ${opt('green', s.area_min_level, 'Everything')}${opt('off', s.area_min_level, 'Off')}</select>
+    <label class="field">Disasters anywhere in the world</label>
+    <select id="globalLv">${opt('red', s.global_min_level, 'Severe only (recommended)')}${opt('orange', s.global_min_level, 'Warnings and severe')}
+      ${opt('off', s.global_min_level, 'Off')}</select>
+
+    <h3>Where to send alerts</h3>
+    <label class="switch"><input type="checkbox" id="desk"> Notifications on this device</label>
+    <div class="muted small" style="margin-left:28px" id="deskHint"></div>
+    <label class="field">Slack, Microsoft Teams, Discord or Google Chat</label>
+    <input type="text" id="hook" placeholder="Paste an incoming-webhook URL" value="${esc(s.webhook_url)}">
+    <div class="muted small" style="margin-top:4px">In your chat app, create an "incoming webhook" for a channel and paste its link here.</div>
+    <label class="field">Telegram (alerts on your phone)</label>
+    <input type="text" id="tgToken" placeholder="Bot token from @BotFather" value="${esc(s.telegram_token)}">
+    <input type="text" id="tgChat" placeholder="Your chat ID" value="${esc(s.telegram_chat_id)}" style="margin-top:8px">
+    <details style="margin-top:8px;border:0;padding:0"><summary class="small">How do I get these?</summary>
+      <ol class="muted small" style="padding-left:18px">
+        <li>In Telegram, message <b>@BotFather</b>, send <code>/newbot</code>, and copy the token it gives you.</li>
+        <li>Send any message to your new bot.</li>
+        <li>Message <b>@userinfobot</b> to get your chat ID, and paste both here.</li></ol></details>
+    <h3>Appearance</h3>
+    <div class="seg" id="themeSeg">
+      <button data-t="auto">🖥️ Auto</button><button data-t="light">☀️ Light</button><button data-t="dark">🌙 Dark</button></div>
+    <div class="muted small" style="margin-top:6px">Auto follows your ${window.GeoWatchAndroid ? 'phone' : 'device'}'s light/dark setting.</div>
+    <h3>App</h3>
+    <div id="appBox" class="small"></div>
+    <div class="spacer"></div>
+    <div class="row"><button class="btn btn-primary grow" id="saveS">Save settings</button><button class="btn btn-secondary" id="testS">Send test alert</button></div>`;
+  setupDeviceToggle();
+  const save = () => api('/api/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+    area_min_level: $('#areaLv').value, global_min_level: $('#globalLv').value, webhook_url: $('#hook').value.trim(),
+    telegram_token: $('#tgToken').value.trim(), telegram_chat_id: $('#tgChat').value.trim() })});
+  renderAppBox();
+  const markTheme = () => document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === gwThemePref()));
+  markTheme();
+  $('#themeSeg').onclick = e => { const b = e.target.closest('button'); if (b) { setTheme(b.dataset.t); markTheme(); } };
+  $('#saveS').onclick = async () => { try { await save(); toast('Settings saved.'); checkUnread(); } catch (e) { toast(e.message, true); } };
+  $('#testS').onclick = async () => {
+    if (isAndroidApp) GeoWatchAndroid.testNotification();
+    try { await save(); const r = await post('/api/settings/test');
+      const bad = Object.entries(r).filter(([, v]) => v !== true);
+      bad.length ? toast('Problem sending: ' + bad.map(([k, v]) => `${k}: ${v}`).join('; '), true) : toast('Test alert sent. Check your app.');
+    } catch (e) {
+      if (isAndroidApp && /No notification channel/.test(e.message)) toast('Test notification sent to this phone.');
+      else toast(e.message, true);
+    } };
+}
+
+// ------------------------------------------------------------------ area live conditions
+function conditionsCard(a) {
+  const c = a.conditions || {}, r = c.river, w = c.weather;
+  const areaEvents = S.events.filter(e => e.aoi_id === a.id).slice(0, 6);
+  let river = '<span class="muted">Checking…</span>';
+  if (r?.status === 'no_river') river = 'No major river in this area.';
+  else if (r) {
+    const words = {normal:'Normal', yellow:'Unusually high', orange:'Overflow possible', red:'Severe flooding likely'}[r.status] || r.status;
+    const col = {normal:'#2fbf71', yellow:'#e8c547', orange:'#f08a24', red:'#d7263d'}[r.status] || '#2fbf71';
+    river = `<span style="color:${col};font-weight:700">${words}</span> · peak ${r.pct_of_flood}% of flood level (${esc(fmtDate(r.peak_day))})
+      <div class="bar"><i style="width:${Math.min(100, r.pct_of_flood)}%;background:${col}"></i></div>`;
+  } else if (c.errors?.river) river = '<span class="muted">River forecast unavailable right now.</span>';
+  const weather = w ? `Up to <b style="display:inline">${w.max_rain_mm} mm</b> rain (${esc(fmtDate(w.max_rain_day))}) · gusts up to <b style="display:inline">${w.max_gust_kmh} km/h</b>`
+    : (c.errors?.weather ? '<span class="muted">Forecast unavailable right now.</span>' : '<span class="muted">Checking…</span>');
+  const near = c.nearby?.length ? c.nearby.slice(0, 4).map(n => `${(KINDS[n.kind] || {i:'⚠️'}).i} ${esc(n.title)}`).join('<br>') : 'No hazards nearby right now.';
+  const sat = a.running ? 'Analysing now…' : a.queued ? 'Waiting for its turn…'
+    : 'Re-analysed automatically whenever a new clear image is published (about every 5 days).';
+  return `<div class="card" style="margin-top:12px"><div class="row"><b class="grow">Live conditions</b>
+      <span class="muted small">${c.forecast_checked_at ? 'updated ' + esc(fmtWhen(c.forecast_checked_at)) : ''}</span></div>
+    <div class="cond"><div class="ci">🌊</div><div class="grow"><b>River level (next 10 days)</b>${river}</div></div>
+    <div class="cond"><div class="ci">🌦️</div><div class="grow"><b>Weather (next 7 days)</b>${weather}</div></div>
+    <div class="cond"><div class="ci">⚠️</div><div class="grow"><b>Hazards nearby</b>${near}</div></div>
+    <div class="cond"><div class="ci">🛰️</div><div class="grow"><b>Satellite</b>${sat}</div></div>
+    ${areaEvents.length ? `<div class="cond"><div class="ci">🔔</div><div class="grow"><b>Recent alerts</b>${areaEvents.map(e =>
+      `<div style="margin-top:4px">${(KINDS[e.kind] || {i:'⚠️'}).i} ${esc(e.title)} <span class="lv lv-${e.level}">${LV[e.level]}</span></div>`).join('')}</div></div>` : ''}
+  </div>`;
+}
+
+function drawAreaBoxes() {
+  areasLayer.clearLayers();
+  if (S.view === 'add') return;
+  for (const a of S.aois) {
+    const [x1,y1,x2,y2] = a.bbox, on = a.id === S.areaId;
+    const r = L.rectangle([[y1,x1],[y2,x2]], {color: on ? '#ffffff' : '#38b87a', weight: on ? 2 : 2, dashArray: on ? '6 4' : null, fill: !on, fillOpacity:.08})
+      .addTo(areasLayer);
+    if (!on) r.on('click', () => openArea(a.id)).bindTooltip(a.name);
+  }
+}
+function setMapUi(html) { $('#mapUi').innerHTML = html; }
+
+// ------------------------------------------------------------------ HOME
+function renderHome() { navOn('home');
+  S.view = 'home'; S.areaId = null; clearResults(); setMapUi('');
+  const body = $('#panelBody');
+  if (!S.aois.length) {
+    body.innerHTML = `
+      <h2>Welcome</h2>
+      <p class="muted">GeoWatch checks satellite images of the places you choose and tells you when forest is cut,
+        mining appears, or land is burned. It keeps checking automatically, so you don't have to.</p>
+      <div class="spacer"></div>
+      <button class="choice" id="cAdd"><span class="ico">📍</span><b>Watch an area</b>
+        <span class="muted small">Find a place, mark it on the map, and we'll check it regularly.</span></button>
+      <button class="choice" id="cDemo"><span class="ico">▶️</span><b>See an example first</b>
+        <span class="muted small">A real illegal gold-mining zone in Peru, 2016 vs 2019. Ready in about 4 minutes.</span></button>
+      <h3>How it works</h3>
+      <ol class="muted small" style="padding-left:18px;margin:0">
+        <li>You mark an area on the map.</li>
+        <li>We compare recent satellite images with the same season last year.</li>
+        <li>You get a map of changes, a list of sites to check, and a written report.</li>
+      </ol>`;
+    $('#cAdd').onclick = startAdd; $('#cDemo').onclick = runDemo;
+    return;
+  }
+  body.innerHTML = `
+    <div class="row"><h2 class="grow">Your areas</h2></div>
+    <p class="muted small">Each area is checked automatically. Click one to see what was found.</p>
+    <button class="btn btn-primary btn-block btn-lg" id="addBtn">＋ Watch a new area</button>
+    <div class="spacer"></div>
+    <div id="areaList"></div>
+    <div class="more"><button class="btn-link" id="demoLink">▶ Add the Peru mining example</button></div>`;
+  $('#addBtn').onclick = startAdd; $('#demoLink').onclick = runDemo;
+  const list = $('#areaList');
+  for (const a of S.aois) {
+    const run = latestRun(a.id), done = latestDone(a.id), st = done?.stats;
+    let pill = '<span class="pill run">Waiting</span>', facts = '';
+    if (isRunning(a)) pill = '<span class="pill run">Checking…</span>';
+    else if (a.queued) pill = '<span class="pill run">In queue</span>';
+    else if (run?.status === 'failed') pill = '<span class="pill fail">Check failed</span>';
+    else if (done) pill = `<span class="pill ok">Checked ${esc(fmtWhen(done.finished_at))}</span>`;
+    if (st) {
+      const t = st.total_changed_area_ha || {};
+      facts = `<div class="area-facts"><span><b>${ha(t.mining)}</b> ha mining</span><span><b>${ha(t.deforestation)}</b> ha cleared</span>
+        <span><b>${countSerious(st)}</b> high-priority sites</span></div>`;
+    } else if (!isRunning(a) && run?.status === 'failed') facts = `<div class="area-facts">${esc(firstLine(run.error))}</div>`;
+    const el = document.createElement('div'); el.className = 'card area';
+    el.innerHTML = `<div class="area-top"><span class="area-name">${esc(a.name)}</span>${pill}</div>${facts}`;
+    el.onclick = () => openArea(a.id);
+    list.appendChild(el);
+  }
+}
+const countSerious = st => Object.values(st.findings_by_type || {}).reduce((n, t) => n + (t.by_severity?.critical || 0) + (t.by_severity?.high || 0), 0);
+const firstLine = s => (s || '').split('\n')[0].replace(/^RuntimeError:\s*/, '');
+
+async function runDemo() {
+  try { const a = await post('/api/demo'); toast('Example started. It takes about 4 minutes.'); await load(); openArea(a.id); }
+  catch (e) { toast('Could not start the example: ' + e.message, true); }
+}
+
+// ------------------------------------------------------------------ ADD AREA
+function startAdd() { navOn('home');
+  S.view = 'add'; S.areaId = null; clearResults(); drawAreaBoxes();
+  S.draft = {bounds:null, name:'', every:7};
+  $('#panelBody').innerHTML = `
+    <button class="back" id="back">← Back</button>
+    <h2>Watch a new area</h2>
+    <p class="muted small">Three quick steps, about a minute.</p>
+
+    <div class="step"><div class="step-n">1</div><div>
+      <div class="step-t">Find the place</div>
+      <input type="search" id="q" placeholder="Search a town, river, park or region…" autocomplete="off">
+      <div class="results" id="qres"></div>
+      <div class="muted small" style="margin-top:6px">Or move and zoom the map yourself.</div>
+    </div></div>
+
+    <div class="step"><div class="step-n">2</div><div>
+      <div class="step-t">Mark the area on the map</div>
+      <button class="btn btn-secondary btn-block" id="drawBtn">✏️ Draw a box on the map</button>
+      <div id="drawMsg"></div>
+    </div></div>
+
+    <div class="step"><div class="step-n">3</div><div>
+      <div class="step-t">Name it and choose how often to check</div>
+      <input type="text" id="name" placeholder="e.g. North river concession" maxlength="80">
+      <div class="seg" id="every" style="margin-top:10px">
+        <button data-v="7" class="on">Weekly</button><button data-v="14">Every 2 weeks</button><button data-v="30">Monthly</button>
+      </div>
+    </div></div>
+
+    <details><summary>Optional: check mining licences and protected areas</summary>
+      <p class="muted small" style="margin-top:8px">If you have official boundary files (GeoJSON), we'll mark mining that is
+        outside every licensed area as <b>possible illegal mining</b>, and raise anything inside a protected area to <b>urgent</b>.</p>
+      <label class="file">Licensed mining areas <input type="file" id="concFile" accept=".geojson,.json"></label>
+      <label class="file">Protected areas (parks, reserves) <input type="file" id="protFile" accept=".geojson,.json"></label>
+    </details>
+
+    <div class="spacer"></div><div class="spacer"></div>
+    <button class="btn btn-primary btn-block btn-lg" id="go" disabled>Start watching</button>
+    <div class="muted small" id="goHint" style="text-align:center;margin-top:8px">Draw the area first (step 2).</div>`;
+  $('#back').onclick = () => { stopDrawing(); drawLayer.clearLayers(); renderHome(); drawAreaBoxes(); };
+  $('#drawBtn').onclick = beginDraw;
+  $('#every').onclick = e => { const b = e.target.closest('button'); if (!b) return;
+    [...$('#every').children].forEach(x => x.classList.toggle('on', x === b)); S.draft.every = +b.dataset.v; };
+  $('#name').oninput = e => S.draft.name = e.target.value;
+  $('#go').onclick = submitArea;
+  let timer; $('#q').oninput = e => { clearTimeout(timer); timer = setTimeout(() => search(e.target.value), 450); };
+  $('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(timer); search(e.target.value, true); } };
+  $('#q').focus();
+}
+
+async function search(q, jumpFirst) {
+  q = q.trim(); const box = $('#qres'); if (!box) return;
+  if (q.length < 3) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="muted small" style="padding:6px 10px">Searching…</div>';
+  try {
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&q=' + encodeURIComponent(q)).then(r => r.json());
+    if (!res.length) { box.innerHTML = '<div class="muted small" style="padding:6px 10px">No places found. Try another name.</div>'; return; }
+    box.innerHTML = '';
+    res.forEach((p, i) => {
+      const b = document.createElement('button'); b.textContent = p.display_name;
+      b.onclick = () => { const [s, n, w, e] = p.boundingbox.map(Number); map.fitBounds([[s, w], [n, e]], {maxZoom:12});
+        if (!S.draft.name) { $('#name').value = S.draft.name = p.display_name.split(',')[0]; } box.innerHTML = '';
+        $('#q').value = p.display_name.split(',').slice(0, 2).join(','); };
+      box.appendChild(b); if (jumpFirst && i === 0) b.click();
+    });
+  } catch { box.innerHTML = '<div class="muted small" style="padding:6px 10px">Search is unavailable right now; move the map yourself.</div>'; }
+}
+
+function beginDraw() {
+  stopDrawing(); drawLayer.clearLayers(); S.draft.bounds = null; updateDraft();
+  drawer = new L.Draw.Rectangle(map, {shapeOptions:{color:'#38b87a', weight:3}, showArea:false});
+  drawer.enable();
+  setMapUi(`<div class="drawhint">Click and drag on the map to draw a box around your area <button id="cancelDraw">Cancel</button></div>`);
+  $('#cancelDraw').onclick = () => { stopDrawing(); };
+}
+function stopDrawing() { if (drawer) { drawer.disable(); drawer = null; } if (S.view === 'add') setMapUi(''); }
+map.on(L.Draw.Event.CREATED, e => {
+  drawLayer.clearLayers(); drawLayer.addLayer(e.layer); S.draft.bounds = e.layer.getBounds(); stopDrawing();
+  const ok = km2(S.draft.bounds) <= MAX_KM2; e.layer.setStyle({color: ok ? '#38b87a' : '#e5484d'});
+  if (ok) map.fitBounds(S.draft.bounds, {padding:[40, 40]});
+  updateDraft();
+});
+map.on('draw:drawstop', () => { if (S.view === 'add' && !S.draft.bounds) setMapUi(''); drawer = null; });
+
+function updateDraft() {
+  const msg = $('#drawMsg'), go = $('#go'), hint = $('#goHint'); if (!msg) return;
+  const b = S.draft.bounds;
+  if (!b) { msg.innerHTML = ''; go.disabled = true; hint.textContent = 'Draw the area first (step 2).'; $('#drawBtn').textContent = '✏️ Draw a box on the map'; return; }
+  const a = km2(b), ok = a <= MAX_KM2;
+  $('#drawBtn').textContent = '✏️ Redraw the box';
+  msg.innerHTML = ok
+    ? `<div class="notice good">✓ Area marked: <b>${a < 10 ? a.toFixed(1) : Math.round(a).toLocaleString()} km²</b></div>`
+    : `<div class="notice bad">This box is <b>${Math.round(a).toLocaleString()} km²</b>, which is too big. The limit is ${MAX_KM2.toLocaleString()} km²
+       (about 50 × 50 km). Zoom in closer and draw again, or split it into several areas.</div>`;
+  go.disabled = !ok; hint.textContent = ok ? 'The first check starts right away and takes a few minutes.' : 'Draw a smaller box to continue.';
+}
+
+const readGeo = async f => { if (!f) return null; try { return JSON.parse(await f.text()); }
+  catch { throw new Error(`"${f.name}" is not a valid GeoJSON file.`); } };
+async function submitArea() {
+  const b = S.draft.bounds, go = $('#go'); go.disabled = true; go.textContent = 'Starting…';
+  try {
+    const body = { name: (S.draft.name || '').trim() || 'My area', interval_days: S.draft.every,
+      bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()],
+      concessions: await readGeo($('#concFile').files[0]), protected_areas: await readGeo($('#protFile').files[0]) };
+    const a = await post('/api/aois', body);
+    drawLayer.clearLayers(); toast('Area added. The first check has started.');
+    await load(); openArea(a.id);
+  } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = 'Start watching'; }
+}
+
+// ------------------------------------------------------------------ AREA RESULTS
+function openArea(id) { navOn('home');
+  S.view = 'area'; S.areaId = id; S.runId = null; S.filter = 'all'; S.tab = 'alerts'; S.showAll = false; S.selAlert = null;
+  clearResults(); drawLayer.clearLayers();
+  const a = S.aois.find(x => x.id === id); if (!a) return renderHome();
+  const [x1,y1,x2,y2] = a.bbox; map.fitBounds([[y1,x1],[y2,x2]], {padding:[30, 30]});
+  $('#panelBody').innerHTML = `<button class="back" id="back">← All areas</button><div id="areaHead"></div><div id="areaMain"></div>`;
+  $('#back').onclick = () => { renderHome(); drawAreaBoxes(); };
+  drawAreaBoxes(); updateArea();
+}
+
+function updateArea() {
+  const a = S.aois.find(x => x.id === S.areaId); if (!a) return renderHome();
+  const run = latestRun(a.id), done = latestDone(a.id);
+  let status;
+  if (isRunning(a)) {
+    const m = /Step (\d)\/4/.exec(run?.progress || ''), step = m ? +m[1] : 0;
+    const mins = run ? Math.max(0, Math.round((Date.now() - Date.parse(run.started_at)) / 60000)) : 0;
+    const words = ['Getting ready', 'Downloading older satellite images', 'Downloading recent satellite images', 'Looking for changes', 'Writing the report'];
+    status = `<div class="card"><b>Checking this area now…</b>
+      <div class="progress ${step ? '' : 'indef'}"><i style="width:${Math.max(step, .3) / 4 * 100}%"></i></div>
+      <div class="muted small">${esc(words[step] || 'Working')} · ${mins} min so far (usually 3–6 min). You can leave this page; it keeps going.</div></div>`;
+  } else if (a.queued) {
+    status = `<div class="card"><b>Satellite check queued</b><div class="progress indef"><i></i></div>
+      <div class="muted small">Areas are analysed one at a time. This one starts as soon as the current check finishes.</div></div>`;
+  } else if (run?.status === 'failed') {
+    status = `<div class="notice bad"><b>The last satellite check didn't finish.</b><br>${esc(firstLine(run.error))}
+      <div style="margin-top:8px"><button class="btn btn-secondary" id="retry">Try again</button></div></div>`;
+  } else status = '';
+  $('#areaHead').innerHTML = `
+    <h2>${esc(a.name)}</h2>
+    <div class="muted small">Watched automatically · live hazards every 5 min · satellite with every new clear image
+      ${done ? ` · last satellite result ${esc(fmtWhen(done.finished_at))}` : ''}</div>
+    <div class="spacer"></div>${status}${conditionsCard(a)}`;
+  const r = $('#retry'); if (r) r.onclick = checkNow;
+  if (done && S.runId !== done.id) showResults(a, done);
+  if (!done && !$('#areaMain').dataset.empty) {
+    $('#areaMain').dataset.empty = 1;
+    $('#areaMain').innerHTML = isRunning(a) || !run ? `<p class="muted small" style="margin-top:14px">Results will appear here when the first check is done.</p>` : '';
+    $('#areaMain').innerHTML += areaActions();
+    bindActions();
+  }
+}
+
+function areaActions(run) {
+  return `<div class="more">
+    <button class="btn-link" id="checkNow">↻ Check again now</button>
+    ${run ? `<a class="btn-link" href="/api/runs/${run.id}/files/report.md" download="geowatch-report-${run.id}.md">⬇ Report</a>
+             <a class="btn-link" href="/api/runs/${run.id}/files/findings.geojson" download="geowatch-sites-${run.id}.geojson">⬇ Map data (GIS)</a>` : ''}
+    <span class="grow"></span><button class="btn-danger" id="delArea">Stop watching</button></div>`;
+}
+function bindActions() {
+  const c = $('#checkNow'); if (c) c.onclick = checkNow;
+  const d = $('#delArea'); if (d) d.onclick = async () => {
+    const a = S.aois.find(x => x.id === S.areaId);
+    if (!confirm(`Stop watching "${a.name}" and delete its results?`)) return;
+    await api(`/api/aois/${a.id}`, {method:'DELETE'}); toast('Area removed.'); clearResults(); await load(); renderHome(); };
+}
+async function checkNow() {
+  try { await post(`/api/aois/${S.areaId}/run`); toast('New check started.'); setTimeout(load, 800); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function showResults(a, run) {
+  S.runId = run.id; delete $('#areaMain').dataset.empty;
+  const s = run.stats || {}, t = s.total_changed_area_ha || {};
+  const lost = (s.forest_before_ha || 0) - (s.forest_after_ha || 0), pct = s.forest_before_ha ? lost / s.forest_before_ha * 100 : 0;
+  const parts = [];
+  if (t.mining >= 0.5) parts.push(`<b>${ha(t.mining)} ha</b> of new mining activity`);
+  if (t.deforestation >= 0.5) parts.push(`<b>${ha(t.deforestation)} ha</b> of forest cleared`);
+  if (t.burn_scar >= 0.5) parts.push(`<b>${ha(t.burn_scar)} ha</b> burned`);
+  const headline = parts.length ? `We found ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.` : 'No significant forest loss or new mining was found. 🎉';
+  const illegal = s.possible_illegal_mining_sites, hasLic = !!a.concessions;
+  const cover = Math.round((s.valid_fraction || 0) * 100);
+
+  const tile = (v, l, color, title) => `<div class="tile" title="${esc(title || '')}"><div class="v">${v}</div><div class="l">${color ? `<span class="dot" style="background:${color}"></span>` : ''}${l}</div></div>`;
+  $('#areaMain').innerHTML = `
+    <div class="headline">${headline}
+      <div class="muted small" style="margin-top:4px">Comparing ${esc(period(run.baseline))} with ${esc(period(run.current))}.</div></div>
+    <div class="tiles">
+      ${tile(ha(t.mining) + ' ha', 'Mining activity', TYPES.mining.color, TYPES.mining.help)}
+      ${tile(ha(t.deforestation) + ' ha', 'Forest cleared', TYPES.deforestation.color, TYPES.deforestation.help)}
+      ${tile(ha(t.degradation) + ' ha', 'Forest thinned', TYPES.degradation.color, TYPES.degradation.help)}
+      ${tile(ha(t.burn_scar) + ' ha', 'Burned', TYPES.burn_scar.color, TYPES.burn_scar.help)}
+      ${tile(hasLic ? illegal : '–', hasLic ? 'Possible illegal mines' : 'Illegal mining check off', null,
+             hasLic ? 'Mining sites outside every licensed area' : 'Add licensed-area boundaries to check legality')}
+      ${tile(lost > 0 ? `−${Math.abs(pct).toFixed(1)}%` : '0%', 'Forest cover change', null, `${ha(s.forest_before_ha)} ha → ${ha(s.forest_after_ha)} ha`)}
+    </div>
+    ${cover < 70 ? `<div class="notice bad">Clouds hid ${100 - cover}% of this area, so some changes may be missed. Results improve in drier months.</div>` : ''}
+    <div class="tabs"><button data-t="alerts" class="on">Sites to check</button><button data-t="report">Written report</button></div>
+    <div id="tabBody"></div>
+    ${areaActions(run)}`;
+  $('.tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.tab = b.dataset.t;
+    [...$('.tabs').children].forEach(x => x.classList.toggle('on', x === b)); renderTab(run); };
+  bindActions();
+
+  // map imagery
+  clearOverlays();
+  const [x1,y1,x2,y2] = a.bbox, bounds = [[y1,x1],[y2,x2]];
+  for (const k of ['before', 'after', 'change']) overlays[k] = L.imageOverlay(`/api/runs/${run.id}/files/${k}.png`, bounds, {opacity: k === 'change' ? .85 : 1});
+  setMapUi(`<div class="mapbar" id="imgbar">
+      <button data-m="changes">Changes</button><button data-m="before">Before</button><button data-m="after">After</button><button data-m="map">Plain map</button></div>
+    <div class="legend">${Object.entries(TYPES).map(([k, v]) => `<div><i style="background:${v.color}"></i>${v.label}</div>`).join('')}</div>`);
+  $('#imgbar').onclick = e => { const b = e.target.closest('button'); if (b) setImg(b.dataset.m); };
+  setImg(S.imgMode);
+
+  S.alerts = await api(`/api/alerts?run_id=${run.id}`).catch(() => []);
+  alertLayer.clearLayers(); alertShapes = {};
+  for (const al of S.alerts) {
+    const ty = TYPES[al.type] || {}, lyr = L.geoJSON(al.geometry, {style:{color:ty.color, weight:2, fillOpacity:.15}});
+    lyr.bindPopup(`<b>${esc(ty.label)}</b><br>${ha(al.area_ha)} ha · ${esc(SEV[al.severity])}<br>
+      <a href="https://www.google.com/maps/@${al.lat},${al.lon},800m/data=!3m1!1e3" target="_blank" rel="noopener">Open in Google Maps</a>`);
+    lyr.on('click', () => selectAlert(al.id, false));
+    alertShapes[al.id] = lyr;
+  }
+  renderTab(run);
+}
+
+function setImg(mode) {
+  S.imgMode = mode;
+  [...($('#imgbar')?.children || [])].forEach(b => b.classList.toggle('on', b.dataset.m === mode));
+  for (const o of Object.values(overlays)) map.removeLayer(o);
+  if (mode === 'before') overlays.before?.addTo(map);
+  if (mode === 'after') overlays.after?.addTo(map);
+  if (mode === 'changes') { overlays.after?.addTo(map); overlays.change?.addTo(map); }
+  alertLayer.bringToFront?.();
+}
+
+function renderTab(run) {
+  const body = $('#tabBody'); if (!body) return;
+  if (S.tab === 'report') {
+    body.innerHTML = '<div class="muted small">Loading report…</div>';
+    api(`/api/runs/${run.id}/report`).then(md => {
+      body.innerHTML = `<div class="muted small" style="margin-bottom:8px">${run.report_by === 'claude' ? 'Written by Claude AI from the satellite analysis.' :
+        'Standard report. Connect a Claude API key for a detailed AI-written analysis.'}</div><div id="report"></div>`;
+      $('#report').innerHTML = marked.parse(esc(md).replace(/&gt;/g, '>'));
+    }).catch(() => body.innerHTML = '<div class="muted">No report for this check.</div>');
+    return;
+  }
+  const counts = {}; S.alerts.forEach(a => counts[a.type] = (counts[a.type] || 0) + 1);
+  const list = S.alerts.filter(a => S.filter === 'all' || a.type === S.filter);
+  const shown = S.showAll ? list : list.slice(0, 40);
+  body.innerHTML = `
+    <div class="chips">${['all', ...Object.keys(TYPES).filter(k => counts[k])].map(k =>
+      `<button data-f="${k}" class="${S.filter === k ? 'on' : ''}">${k === 'all' ? 'All' : TYPES[k].short} ${k === 'all' ? S.alerts.length : counts[k]}</button>`).join('')}</div>
+    ${list.length ? '<div class="muted small" style="margin-bottom:4px">Most important first. Click a site to zoom to it.</div>' : '<p class="muted">Nothing to check here.</p>'}
+    <div id="alertList"></div>
+    ${list.length > shown.length ? `<button class="btn btn-secondary btn-block" id="showAll" style="margin-top:10px">Show all ${list.length} sites</button>` : ''}`;
+  $('.chips').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.filter = b.dataset.f; S.showAll = false; renderTab(run); };
+  const sa = $('#showAll'); if (sa) sa.onclick = () => { S.showAll = true; renderTab(run); };
+  const box = $('#alertList');
+  alertLayer.clearLayers(); list.forEach(a => alertShapes[a.id]?.addTo(alertLayer));
+  for (const a of shown) {
+    const ty = TYPES[a.type] || {};
+    const tags = (a.legal_status === 'unlicensed' ? '<span class="tag">possible illegal</span>' : '') + (a.in_protected_area ? '<span class="tag">protected area</span>' : '');
+    const st = a.status === 'confirmed' ? '<span class="status-tag">✓ confirmed</span>' : a.status === 'dismissed' ? '<span class="status-tag">marked false alarm</span>' : '';
+    const el = document.createElement('div'); el.className = 'alert' + (S.selAlert === a.id ? ' sel' : ''); el.id = 'al' + a.id;
+    el.innerHTML = `<span class="sw" style="background:${ty.color}"></span><div class="grow">
+      <div class="t">${esc(ty.label)} · ${ha(a.area_ha)} ha ${tags}</div>
+      <div class="s"><span class="sev sev-${esc(a.severity)}">${esc(SEV[a.severity])}</span> · ${certainty(a.confidence)} ${st}</div>
+      <div class="acts"><a href="https://www.google.com/maps/@${a.lat},${a.lon},800m/data=!3m1!1e3" target="_blank" rel="noopener" data-stop>Google Maps</a>
+        <button data-s="confirmed" data-stop>Confirm</button><button data-s="dismissed" data-stop>False alarm</button></div></div>`;
+    el.onclick = e => {
+      const s = e.target.closest('[data-s]');
+      if (s) { e.stopPropagation(); setStatus(a, s.dataset.s, run); return; }
+      if (e.target.closest('[data-stop]')) return;
+      selectAlert(a.id, true);
+    };
+    box.appendChild(el);
+  }
+}
+async function setStatus(a, status, run) {
+  const next = a.status === status ? 'new' : status;
+  try { await post(`/api/alerts/${a.id}/status?status=${next}`); a.status = next;
+        toast(next === 'confirmed' ? 'Marked as confirmed.' : next === 'dismissed' ? 'Marked as a false alarm.' : 'Mark removed.'); renderTab(run); }
+  catch (e) { toast(e.message, true); }
+}
+function selectAlert(id, zoom) {
+  S.selAlert = id; document.querySelectorAll('.alert.sel').forEach(x => x.classList.remove('sel'));
+  const el = document.getElementById('al' + id); if (el) { el.classList.add('sel'); if (!zoom) el.scrollIntoView({block:'nearest'}); }
+  const lyr = alertShapes[id]; if (!lyr) return;
+  if (zoom) { map.fitBounds(lyr.getBounds(), {maxZoom:16, padding:[60, 60]}); lyr.openPopup(); }
+}
+function clearOverlays() { for (const o of Object.values(overlays)) map.removeLayer(o); overlays = {}; }
+function clearResults() { clearOverlays(); alertLayer.clearLayers(); eventLayer.clearLayers(); S.alerts = []; S.runId = null; setMapUi(''); }
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') stopDrawing(); });
+
+// ------------------------------------------------------------------ APPEARANCE
+function setTheme(mode) {
+  if (window.GeoWatchAndroid) {  // the app restyles itself and reloads the page: come back to the same screen
+    localStorage.setItem('gw_resume', JSON.stringify({t: Date.now(), u: S.view === 'area' && S.areaId ? `/?view=area&aoi=${S.areaId}` : `/?view=${S.view}`}));
+    GeoWatchAndroid.setTheme(mode); return;
+  }
+  localStorage.setItem('gw_theme', mode); gwApplyTheme();
+}
+$('#themeBtn').onclick = () => setTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+gwApplyTheme();
+
+// ------------------------------------------------------------------ ANDROID APP hooks (window.GeoWatchAndroid)
+const isAndroidApp = !!window.GeoWatchAndroid;
+// back button in the Android app: step back inside GeoWatch; return false to leave the app
+window.gwBack = () => {
+  if ($('#login')) return false;
+  if (S.view === 'area') { renderHome(); drawAreaBoxes(); return true; }
+  if (S.view !== 'live') { go('live'); return true; }
+  return false;
+};
+window.onAndroidNotifications = on => { if (S.view === 'settings') setupDeviceToggle(); if (on) toast('Alerts are on for this phone.'); };
+
+// ------------------------------------------------------------------ APP: install, push, deep links, sign-in
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushCapable = () => isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (isAndroidApp) return; installEvt = e; $('#installBtn').hidden = false; if (S.view === 'settings') renderAppBox(); });
+addEventListener('appinstalled', () => { installEvt = null; $('#installBtn').hidden = true; toast('GeoWatch is installed. Open it from your home screen or app list.'); });
+async function installApp() {
+  if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice; if (r.outcome === 'accepted') { installEvt = null; $('#installBtn').hidden = true; } }
+  else go('settings');
+}
+$('#installBtn').onclick = installApp;
+$('#mapSize').onclick = () => { const big = document.body.classList.toggle('bigmap');
+  $('#mapSize').textContent = big ? '⤡ Smaller map' : '⤢ Bigger map'; };
+
+function renderAppBox() {
+  const box = $('#appBox'); if (!box) return;
+  if (isAndroidApp) {
+    box.innerHTML = `<p class="muted">GeoWatch Android app ${esc(GeoWatchAndroid.version())} · connected to <b>${esc(GeoWatchAndroid.server())}</b></p>
+      <div class="row"><button class="btn btn-secondary" id="chgServer">Change server</button>
+      <button class="btn btn-secondary" id="testPhone">Test phone notification</button></div>`;
+    $('#chgServer').onclick = () => GeoWatchAndroid.changeServer();
+    $('#testPhone').onclick = () => GeoWatchAndroid.testNotification();
+    return;
+  }
+  if (isStandalone()) box.innerHTML = '<div class="notice good">✅ You are using the installed GeoWatch app.</div>';
+  else if (installEvt) box.innerHTML = `<p class="muted">Install GeoWatch on this device. It opens in its own window, works from the home screen,
+      and can show alerts even when it is closed.</p><button class="btn btn-secondary" id="installBtn2">📲 Install app</button>`;
+  else if (isIOS) box.innerHTML = `<p class="muted"><b>iPhone / iPad:</b> open this page in Safari, tap the <b>Share</b> button
+      (square with an arrow), then <b>Add to Home Screen</b>. Open GeoWatch from the home screen to turn on notifications.</p>`;
+  else if (!isSecureContext) box.innerHTML = `<p class="muted">To install GeoWatch on a phone, open it through a secure <b>https://</b> link
+      (see the README, "Phone app"). On this computer, open it at <b>http://localhost</b> to install it.</p>`;
+  else box.innerHTML = `<p class="muted">To install: use your browser menu (⋮ or ⋯) and choose <b>Install app</b> or
+      <b>Add to Home screen</b>.</p>`;
+  const b = $('#installBtn2'); if (b) b.onclick = installApp;
+}
+
+const b64ToBytes = s => { const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const deviceName = () => { const u = navigator.userAgent;
+  const os = /android/i.test(u) ? 'Android' : isIOS ? 'iPhone/iPad' : /windows/i.test(u) ? 'Windows' : /mac/i.test(u) ? 'Mac' : /linux/i.test(u) ? 'Linux' : 'Device';
+  const br = /edg\//i.test(u) ? 'Edge' : /firefox/i.test(u) ? 'Firefox' : /samsungbrowser/i.test(u) ? 'Samsung Internet' : /chrome/i.test(u) ? 'Chrome' : /safari/i.test(u) ? 'Safari' : '';
+  return `${os}${br ? ' · ' + br : ''}${isStandalone() ? ' (app)' : ''}`; };
+async function currentSub() {
+  if (!pushCapable()) return null;
+  const reg = await navigator.serviceWorker.getRegistration(); return reg ? reg.pushManager.getSubscription() : null;
+}
+async function setupDeviceToggle() {
+  const t = $('#desk'), hint = $('#deskHint');
+  if (!t) return;
+  if (isAndroidApp) {
+    t.checked = GeoWatchAndroid.notificationsEnabled();
+    const last = GeoWatchAndroid.lastCheck();
+    hint.textContent = 'Android notifications. The app checks for new alerts about every 15 minutes, even when closed.' +
+      (last ? ` Last check ${fmtWhen(new Date(last).toISOString())}.` : '');
+    t.onchange = () => GeoWatchAndroid.setNotifications(t.checked);
+    return;
+  }
+  if (pushCapable() && !(isIOS && !isStandalone())) {
+    const sub = await currentSub().catch(() => null);
+    t.checked = !!sub && Notification.permission === 'granted';
+    localStorage.setItem('gw_push', t.checked ? '1' : '0');
+    let n = 0; try { n = (await api('/api/push/key')).devices; } catch {}
+    hint.textContent = `Alerts arrive on this ${/android|iphone|ipad/i.test(navigator.userAgent) ? 'phone' : 'device'} even when GeoWatch is closed.` +
+      (n ? ` ${n} device${n > 1 ? 's' : ''} signed up.` : '');
+    t.onchange = async () => { t.disabled = true;
+      try { t.checked ? await enablePush() : await disablePush(); } catch (e) { toast(e.message, true); t.checked = !t.checked; }
+      t.disabled = false; setupDeviceToggle(); };
+    return;
+  }
+  // No push here: iPhone outside the home-screen app, or a plain http:// link. Fall back to pop-ups while open.
+  hint.textContent = isIOS && !isStandalone() ? 'On iPhone, add GeoWatch to your Home Screen first (see "App" below).'
+    : !isSecureContext ? 'Pop-ups while GeoWatch is open. For alerts when it is closed, use an https link (see README) or Telegram.'
+    : 'Pop-ups while GeoWatch is open in a tab.';
+  if (isIOS && !isStandalone()) { t.disabled = true; return; }
+  t.checked = localStorage.getItem('gw_desktop') === '1' && 'Notification' in window && Notification.permission === 'granted';
+  t.onchange = async () => {
+    if (t.checked) {
+      if (!('Notification' in window)) { toast('This browser does not support notifications.', true); t.checked = false; return; }
+      if (await Notification.requestPermission() !== 'granted') { toast('Notifications were blocked in the browser settings.', true); t.checked = false; return; }
+      localStorage.setItem('gw_desktop', '1'); new Notification('GeoWatch', {body: 'Pop-up alerts are on.'});
+    } else localStorage.setItem('gw_desktop', '0');
+  };
+}
+async function enablePush() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications were blocked. Allow them in the browser or phone settings.');
+  const reg = await navigator.serviceWorker.ready;
+  const {key} = await api('/api/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(key)});
+  await post('/api/push/subscribe', {...sub.toJSON(), device: deviceName()});
+  localStorage.setItem('gw_push', '1');
+  toast('Notifications are on for this device.');
+}
+async function disablePush() {
+  const sub = await currentSub();
+  if (sub) { await post('/api/push/unsubscribe', sub.toJSON()).catch(() => {}); await sub.unsubscribe(); }
+  localStorage.setItem('gw_push', '0');
+  toast('Notifications are off for this device.');
+}
+
+function showLogin() {
+  if ($('#login')) return;
+  const d = document.createElement('div'); d.id = 'login';
+  d.innerHTML = `<form class="login-card"><img src="/icons/icon-192.png" alt="" width="64" height="64">
+    <h2>GeoWatch</h2><p class="muted small">Enter the access code for this GeoWatch server.</p>
+    <input type="password" id="loginCode" autocomplete="current-password" placeholder="Access code" required>
+    <button class="btn btn-primary btn-block" style="margin-top:10px">Open GeoWatch</button>
+    <div class="small" id="loginErr" style="color:var(--urgent);margin-top:8px"></div></form>`;
+  document.body.appendChild(d);
+  d.querySelector('form').onsubmit = async e => { e.preventDefault();
+    try { await post('/api/login', {code: $('#loginCode').value}); location.reload(); }
+    catch (err) { $('#loginErr').textContent = err.message; } };
+  setTimeout(() => $('#loginCode').focus(), 50);
+}
+
+// links from notifications and app shortcuts: ?view=live|home|settings|area&aoi=ID&event=ID
+async function openLink(href) {
+  const q = new URL(href, location.href).searchParams, v = q.get('view');
+  if (v === 'area' && q.get('aoi')) { if (!S.aois.length) await load(); openArea(+q.get('aoi')); }
+  else if (v === 'live' && q.get('event')) {
+    S.evFilter = 'all'; S.evLevel = 'all'; go('live');
+    if (!S.events.length) await loadEvents();
+    renderLive(); selectEvent(+q.get('event'), true);
+  }
+  else if (['live', 'home', 'settings'].includes(v)) go(v);
+  else return false;
+  return true;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'open') openLink(e.data.url); });
+
+async function boot() {
+  try { const a = await api('/api/auth'); if (a.required && !a.ok) { showLogin(); return; } } catch {}
+  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(err => console.warn('SW', err));
+  go('live');
+  await Promise.all([load(), loadEvents()]);
+  let resume = null; try { resume = JSON.parse(localStorage.getItem('gw_resume')); } catch {}
+  localStorage.removeItem('gw_resume');
+  // an explicit link (notification, shortcut) wins; otherwise return to the screen used before a theme switch
+  const linked = location.search && new URL(location.href).searchParams.has('view') && await openLink(location.href);
+  if (linked) history.replaceState(null, '', '/');
+  else if (resume && Date.now() - resume.t < 30000) await openLink(resume.u);
+  setInterval(load, 4000);
+  setInterval(loadEvents, 30000);
+}
+boot();
+</script>
+</body>
+</html>

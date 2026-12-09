@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime data: database, satellite run outputs, Web Push private key (data/vapid_private.pem)
+data/
+*.pem
+.env
+
+# Android build output and machine-specific files
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# Android release signing key and its passwords: never commit these
+android/keystore.properties
+*.jks
+*.keystore
+
+# Editors / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

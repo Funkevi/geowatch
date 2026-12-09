@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GeoWatch</string>
+    <string name="channel_severe">Severe alerts</string>
+    <string name="channel_severe_desc">Severe disasters and serious findings in your areas</string>
+    <string name="channel_alerts">Alerts</string>
+    <string name="channel_alerts_desc">Warnings and watches for your areas and the world</string>
+</resources>

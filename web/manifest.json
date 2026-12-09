@@ -1,0 +1,22 @@
+{
+  "name": "GeoWatch — hazard & satellite alerts",
+  "short_name": "GeoWatch",
+  "description": "Live alerts for cyclones, floods, earthquakes and fires, plus satellite checks for deforestation and illegal mining in the areas you watch.",
+  "id": "/",
+  "start_url": "/?source=app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6f5",
+  "theme_color": "#1f8a57",
+  "categories": ["weather", "utilities", "news"],
+  "icons": [
+    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Live alerts", "url": "/?view=live", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]},
+    {"name": "My areas", "url": "/?view=home", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192"}]}
+  ]
+}
